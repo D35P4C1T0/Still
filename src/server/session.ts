@@ -4,6 +4,7 @@ import { publicTrack, type MediaTrack } from './library.js';
 export const MAX_QUEUE = 5000;
 
 export class Session {
+  webcam?: import('./webcam.js').Webcam;
   settings: Settings;
   phase: Phase = 'focus';
   phaseRevision = 0;
@@ -76,7 +77,7 @@ export class Session {
   snapshot(now = Date.now()): Snapshot {
     const current = this.queue[this.index];
     const next = current && this.queue[this.index + 1];
-    return { settings: this.settings, timer: { phase: this.phase, phaseRevision: this.phaseRevision, running: this.deadline !== null, deadline: this.deadline,
+    return { webcam: this.webcam?.state ?? 'off', webcamError: this.webcam?.error ?? '', settings: this.settings, timer: { phase: this.phase, phaseRevision: this.phaseRevision, running: this.deadline !== null, deadline: this.deadline,
       remaining: this.deadline === null ? this.remaining : Math.max(0, this.deadline - now), completed: this.completed, alarm: this.alarm }, music: {
       current: current ? publicTrack(current) : null, next: next ? publicTrack(next) : null,
       queueLength: this.queue.length, index: this.index,

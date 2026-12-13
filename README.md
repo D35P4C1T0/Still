@@ -29,6 +29,8 @@ For development, `pnpm dev` runs the same local server with Vite middleware and 
 
 ## Terminal controls
 
+In a terminal with SGR mouse support, click the numbered tabs, playback buttons, volume and fade controls, timer actions or library toolbar. Click a track to play it, right-click to append it, or use the wheel to move the highlight. Click Search or the filter line to type. Clear removes the filter. In **5 Webcam**, click or drag a bar to set its value. Dragging stays on the original control even if the pointer crosses another row. At 30 rows or more, the bars use two rows when space allows. Gray bars are unavailable until you zoom, crop or unlock the aspect ratio. Keyboard shortcuts remain active. Hold Shift while selecting text in terminals that support bypassing mouse capture.
+
 The terminal uses [Ink](https://github.com/vadimdemedes/ink) for layout, keyboard input, resize handling, and terminal cleanup. Its top playback panel always shows `[h] Previous`, `[Space] Play/Pause`, and `[l] Next`, with volume and crossfade shortcuts beneath them. It also shows source tabs, a highlighted scrolling track list, search, queue status, and whether the OBS audio output is connected. It starts automatically in an interactive terminal. Piped output prints startup URLs once without enabling raw input. Quit with `q` or `Ctrl+C`; terminal mode is restored and connected audio stops. React is used only for the TUI; the website remains Svelte.
 
 | Key | Action |
@@ -41,6 +43,8 @@ The terminal uses [Ink](https://github.com/vadimdemedes/ink) for layout, keyboar
 | `a` | Append highlighted track to the queue |
 | `1` / `2` / `3` | Local library / Open Lo-Fi / RoyaltyMusicFree |
 | `4` | Open the timer control panel |
+| `5` | Open the webcam control panel |
+| `w` | Hide or show the webcam when launched with `--webcam` |
 | `s` / `p` in panel 4 | Start/resume / pause the timer |
 | `/` | Filter by title, artist, or category/album |
 | `Enter` / `Esc` in search | Finish typing; shortcuts resume |
@@ -55,6 +59,19 @@ The terminal uses [Ink](https://github.com/vadimdemedes/ink) for layout, keyboar
 Search text takes priority over shortcuts while search mode is active. To narrow categories, search their names (for example, `ambient` or an album title). A queue stops at its end; it does not repeat.
 
 Panel **4 Timer** shows the countdown, phase, session progress, and timer commands: `s` start, `p` pause, `n` skip, `r` reset, and `Enter`/`t` start-pause toggle. Start and pause are explicit, idempotent commands: pressing start twice does not pause or restart the countdown. Press `1`, `2`, or `3` to return to a music library.
+
+Panel **5 Webcam** saves framing changes immediately and updates the OBS canvas. Press **1–4** to switch panels. In terminals that support Kitty keyboard events, hold one arrow and tap another to nudge the box while moving. Hold two arrows for diagonal movement. Esc stops movement. Other terminals use normal key repeat.
+
+| Key | Webcam action |
+| --- | --- |
+| Arrow keys | Move the box horizontally or vertically |
+| Shift + arrow keys | Pan inside the fixed box when zoomed or cropped. Each step moves 2% on the pan slider. |
+| `a` / `d` | Decrease / increase width |
+| `v` | Toggle the 16:9 lock, enabled by default |
+| `s` / `f` | Decrease / increase height when unlocked |
+| `z` / `x` | Zoom out / in |
+| `0` | Reset framing and lock to 16:9 |
+| `w` | Hide / show the camera |
 
 ## Timer and appearance
 
@@ -85,6 +102,37 @@ Both providers retain the last successful catalog for offline browsing. Uncached
 
 The music display shows a smaller, subdued title with artist, album/category, and source underneath. Online source labels link to the provider from the operator page; OBS shows plain text. Song details sit in a dedicated centered area below the timer, so showing, hiding, or changing them never moves the countdown. A rounded music-note SVG accompanies the details, which gently fade in and out on a 24-second cycle and crossfade when the track changes. Hovering or focusing the source link keeps its text visible; reduced-motion users get steady text. Song text uses reduced opacity, while playback controls stay fully visible. Volume stays in the terminal and no progress/seek bar is shown.
 
+## Linux webcam canvas
+
+Install FFmpeg with Video4Linux2 support. Run one of these commands from the project directory after building.
+
+```sh
+pnpm start --list-webcams       # List Linux video devices and exit
+pnpm start --webcam obs         # Read the single Linux virtual camera
+pnpm start --webcam dell        # Capture the Dell directly while OBS is not using it
+pnpm start --webcam /dev/video0 # Select an explicit capture device
+pnpm start --webcam test        # Synthetic pattern, no camera needed
+```
+
+Add **one Browser Source** in OBS at `http://127.0.0.1:4173/overlay`, sized **1920 × 1080** at **30 fps**. Leave Transparent background off for a full scene. The phase sits at upper left, the timer at upper right, the rounded webcam at lower left and the song at lower right. The canvas keeps its 16:9 proportions when resized. When using direct capture, disable any separate OBS Video Capture Device using the same camera.
+
+### Sharing the Dell with OBS
+
+1. Set up a Linux `v4l2loopback` device once. Run `pnpm start --list-webcams` to see physical and virtual devices. The device label can differ from the physical camera name.
+2. Keep the Dell Video Capture Device in OBS. In [Virtual Camera settings](https://obsproject.com/kb/virtual-camera-guide), choose **Source** and select that Dell capture source. Program output or a scene containing Still would feed the overlay back into itself.
+3. Each session, click **Start Virtual Camera** in OBS and run `pnpm start --webcam obs`. Either can start first. With multiple virtual devices, specify the one OBS writes to, for example `pnpm start --webcam /dev/video10`. Still keeps the virtual device’s native frame rate and encodes each frame locally for the browser. Match the OBS Browser Source frame rate to your canvas (for example 60 fps for a 60 fps scene).
+4. To start the virtual output with OBS, use the optional [`--startvirtualcam` launch flag](https://obsproject.com/kb/launch-parameters). For Flatpak the command is `flatpak run com.obsproject.Studio --startvirtualcam`. This makes the selected feed available to other local camera applications whenever you launch OBS that way.
+
+Hiding the webcam in Still stops Still’s reader. OBS keeps capturing until you stop its output and deactivate the source.
+
+### Framing
+
+Open `http://127.0.0.1:4173/` and choose **Settings → Webcam**. The miniature canvas previews your changes. Zoom from 1× to 4× and pan inside the cropped image. Box width and X/Y move and resize the frame. Turn off **Lock 16:9** to set height independently. The image fills the box by cropping the edges without stretching. Pan to select the visible area. X/Y are percentages of the free space, so the frame always stays on the canvas. Save preferences to apply the framing to OBS. These digital adjustments leave the camera's hardware controls alone.
+
+**Press w in the terminal** outside search, or use the webcam button in settings, to hide or show video immediately. Hiding stops capture and restores the timer-only layout. Visibility lasts for the current process. Starting with `--webcam` again enables video, while omitting it leaves capture disabled regardless of saved framing. Opening the preview or overlay starts capture. Closing the last viewer releases the camera. One FFmpeg process shares live video locally with all viewers. Still does not save frames or capture microphone audio.
+
+The Dell WB3023 uses 1920 × 1080 MJPEG at 30 fps. Other physical devices need the same mode. Virtual devices use the format selected by the producer. For stable device selection you can pass the camera's `/dev/v4l/by-id/…-video-index0` path. If video is unavailable, check `ffmpeg -version`, access to the device and `v4l2-ctl -d /dev/video0 --list-formats-ext`. For a busy physical camera, use `--webcam obs` with OBS Virtual Camera or deactivate the separate Dell capture source in OBS for direct capture. Hiding that source may leave the device open. Check ownership with `fuser -v /dev/video0`. Panel 5 and the web settings show capture errors. Still retries every three seconds while the preview or overlay is open. The timer and music continue independently.
+
 ## OBS setup
 
 1. Run `pnpm start` and add an OBS **Browser Source** using `http://127.0.0.1:4173/overlay`.
@@ -104,6 +152,7 @@ pnpm check          # Svelte diagnostics + strict TypeScript
 pnpm test           # timer, parser, validation, file-boundary, and terminal tests
 pnpm build
 pnpm test:browser   # integration checks; requires /usr/bin/chromium
+pnpm test:webcam    # synthetic webcam integration, requires Chromium and FFmpeg
 pnpm test:providers # optional live-network catalog/media and selective ZIP checks
 ```
 

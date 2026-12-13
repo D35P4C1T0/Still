@@ -1,3 +1,4 @@
+import { captureArgs } from '../src/server/webcam.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir, symlink, rm, readFile, truncate, readdir, stat, utimes } from 'node:fs/promises';
@@ -304,4 +305,25 @@ test('downloads share work, cap concurrent requests and drop cancelled jobs', { 
   await Promise.all(calls);
   assert.equal(requests.length, 3);
   assert.ok(requests.every(signal => signal.aborted));
+});
+
+test('webcam framing defaults upgrade old settings and prevent empty crop edges', () => {
+  assert.equal(validateSettings({ focus: 25 }).camZoom, 100);
+  assert.equal(validateSettings({ camPanY: -100, camZoom: 400 }).camPanY, -100);
+  for (const invalid of [{ camZoom: 99 }, { camPanX: 101 }, { camPanY: -101 }, { camWidth: 51 }, { camHeight: 91 }, { camLock: 1 },
+    { camX: -1 }, { camY: 101 }, { camZoom: '100' }, { webcam: true }]) {
+    assert.throws(() => validateSettings(invalid));
+  }
+});
+
+test('virtual capture accepts the producer format while direct capture copies MJPEG', () => {
+  const virtual = captureArgs({ kind: 'virtual', path: '/dev/video10' });
+  assert.deepEqual(virtual.slice(0, 4), ['-f', 'v4l2', '-i', '/dev/video10']);
+  assert.equal(virtual[virtual.indexOf('-c:v') + 1], 'mjpeg');
+  assert.equal(virtual[virtual.indexOf('-fps_mode') + 1], 'passthrough');
+  assert.equal(virtual[virtual.indexOf('-thread_type') + 1], 'slice');
+  assert.ok(!virtual.includes('fps=30'));
+  const direct = captureArgs({ kind: 'physical', path: '/dev/video0' });
+  assert.equal(direct[direct.indexOf('-input_format') + 1], 'mjpeg');
+  assert.equal(direct[direct.indexOf('-c:v') + 1], 'copy');
 });

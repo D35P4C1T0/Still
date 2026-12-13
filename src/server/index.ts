@@ -7,6 +7,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { MAX_QUEUE, Session } from "./session.js";
 import { Library, localLibrary, atomicJSON, safeMedia } from "./library.js";
+import { cameras, cameraDevice, Webcam } from "./webcam.js";
 import { MusicCache } from "./remote-zip.js";
 import { terminal } from "./tui.js";
 import { body, json, serveFile } from "./http.js";
@@ -18,6 +19,8 @@ async function main() {
     options: {
       "music-dir": { type: "string" },
       "data-dir": { type: "string" },
+      webcam: { type: "string" },
+      "list-webcams": { type: "boolean" },
       port: { type: "string", default: "4173" },
       dev: { type: "boolean" },
       help: { type: "boolean" },
@@ -25,9 +28,15 @@ async function main() {
   });
   if (values.help) {
     console.log(
-      "Still: pnpm start [--music-dir /path/to/music] [--port 4173]\nDevelopment: pnpm dev",
+      "Still: pnpm start [--music-dir /path/to/music] [--port 4173] [--webcam obs|dell|/dev/videoN|test] [--list-webcams]\nDevelopment: pnpm dev",
     );
     process.exit(0);
+  }
+  if (values["list-webcams"]) {
+    const devices = await cameras();
+    for (const device of devices) console.log(device.path, device.name, `(${device.kind})`);
+    if (!devices.length) console.log("No Linux cameras found.");
+    return;
   }
   const port = Number(values.port);
   if (!Number.isInteger(port) || port < 1024 || port > 65535)
@@ -50,6 +59,7 @@ async function main() {
       );
   }
   const session = new Session(settings);
+  if (values.webcam) session.webcam = new Webcam(await cameraDevice(values.webcam));
   const musicRoot = values["music-dir"]
     ? await realpath(resolve(values["music-dir"]))
     : null;
@@ -85,6 +95,11 @@ async function main() {
           session.timer(String(data.action), Date.now(), phaseRevision);
           break;
         }
+        case "webcam":
+          if (!session.webcam || typeof data.visible !== "boolean")
+            throw Error("Start Still with --webcam obs or --webcam dell to enable video.");
+          session.webcam.show(data.visible);
+          break;
         case "music":
           session.music(String(data.action));
           break;
@@ -181,6 +196,7 @@ async function main() {
   }
   const server = createServer(async (req, res) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Security-Policy", "frame-ancestors 'none'");
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
     try {
@@ -208,6 +224,15 @@ async function main() {
       }
       if (!["GET", "HEAD"].includes(req.method || "")) {
         json(res, { error: "Method not allowed." }, 405);
+        return;
+      }
+      if (url.pathname === "/api/webcam") {
+        if (req.method !== "GET" || req.headers["sec-fetch-site"] !== "same-origin" ||
+            req.headers["sec-fetch-dest"] !== "image" || !session.webcam || session.webcam.state === "hidden") {
+          json(res, { error: "Webcam unavailable." }, 403);
+          return;
+        }
+        session.webcam.subscribe(res);
         return;
       }
       if (url.pathname === "/api/state") {
@@ -316,6 +341,7 @@ async function main() {
     if (quitting) return;
     quitting = true;
     clearInterval(tick);
+    session.webcam?.show(false);
     session.playing = false;
     session.player = null;
     broadcast();
@@ -345,6 +371,7 @@ async function main() {
     console.log(
       `Still  ${origin}\nOBS    ${origin}/overlay  (1920×1080, automatic audio)\nMusic  select a track in the terminal; the OBS source plays it automatically\n? help in terminal · Ctrl+C quit`,
     );
+    if (session.webcam) console.log(`Webcam  ${values.webcam} · w hides or shows the camera`);
     tui = terminal(
       session,
       library,

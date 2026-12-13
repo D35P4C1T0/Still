@@ -2,6 +2,8 @@
   import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
   import { MediaQuery } from 'svelte/reactivity';
+  import Webcam from './Webcam.svelte';
+  import CameraSettings from './CameraSettings.svelte';
   import { AudioPlayer } from './audio';
   import { clock, defaults, phaseNames, type Snapshot, type Settings } from './shared';
 
@@ -22,6 +24,8 @@
   let events: EventSource;
   let heartbeat: ReturnType<typeof setInterval>;
   const settings = $derived(snapshot?.settings || defaults);
+  const webcam = $derived(connected ? snapshot?.webcam ?? 'off' : 'off');
+  const studio = $derived(overlay && webcam !== 'off' && webcam !== 'hidden');
   const current = $derived(snapshot?.music.current);
   const musicSources = { local: 'Local folder', openlofi: 'Open Lo-Fi · GitHub release', royalty: 'RoyaltyMusicFree' };
   const remaining = $derived(Math.max(0, localDeadline === null ? snapshot?.timer.remaining ?? defaults.focus * 60_000 : localDeadline - now));
@@ -108,6 +112,10 @@
   });
 </script>
 
+{#snippet cycleDots()}
+  <div class="cycle-dots" aria-label={`${count} of ${settings.interval} focus sessions completed`}>{#each Array(settings.interval) as _, i}<span class:done={i < count} class:current={i === count}></span>{/each}</div>
+{/snippet}
+
 <svelte:window onkeydown={event => { if (event.key === 'Escape' && showSettings) showSettings = false; }} />
 <svelte:head><title>{overlay ? 'Still — overlay' : 'Still'}</title></svelte:head>
 
@@ -119,10 +127,18 @@
     </header>
   {/if}
 
-  <main>
+  <main class:studio>
+    {#if studio}
+      <Webcam {settings} state={webcam}/>
+    {/if}
     <section class="timer-card" aria-label="Pomodoro timer">
-      <div class="phase-row"><span class="phase-pill">{phaseNames[snapshot?.timer.phase || 'focus']}</span><span class="session-label" aria-label="Session">{Math.min(count + 1, settings.interval)} / {settings.interval}</span></div>
-      <div class="countdown" role="timer" aria-label={`${phaseNames[snapshot?.timer.phase || 'focus']}: ${clock(remaining)} remaining`}>{clock(remaining)}</div>
+      <div class="phase-row"><span class="phase-pill">{phaseNames[snapshot?.timer.phase || 'focus']}</span>
+        <div class="session-progress">
+          <span class="session-label" aria-label="Session">{Math.min(count + 1, settings.interval)} / {settings.interval}</span>
+          {#if studio}{@render cycleDots()}{/if}
+        </div>
+      </div>
+      <div class="countdown" class:wide={remaining > 5999000} role="timer" aria-label={`${phaseNames[snapshot?.timer.phase || 'focus']}: ${clock(remaining)} remaining`}>{clock(remaining)}</div>
       {#if !overlay}
         <div class="timer-controls">
           <button class="secondary round" aria-label="Reset current phase" title="Reset" disabled={!connected} onclick={() => run({ type: 'timer', action: 'reset', phaseRevision: snapshot?.timer.phaseRevision })}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6" /></svg></button>
@@ -130,7 +146,7 @@
           <button class="secondary round" aria-label="Skip current phase" title="Skip" disabled={!connected} onclick={() => run({ type: 'timer', action: 'skip', phaseRevision: snapshot?.timer.phaseRevision })}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 10 7-10 7V5ZM19 5v14" /></svg></button>
         </div>
       {/if}
-      <div class="cycle-dots" aria-label={`${count} of ${settings.interval} focus sessions completed`}>{#each Array(settings.interval) as _, i}<span class:done={i < count} class:current={i === count}></span>{/each}</div>
+      {#if !studio}{@render cycleDots()}{/if}
     </section>
 
     <div class="song-region">
@@ -172,6 +188,7 @@
         <form onsubmit={saveSettings}>
           <fieldset><legend>Session lengths · minutes</legend><div class="duration-inputs"><label>Focus<input type="number" min="0.016666666666666666" max="240" step="any" bind:value={draft.focus} required /></label><label>Short break<input type="number" min="0.016666666666666666" max="240" step="any" bind:value={draft.short} required /></label><label>Long break<input type="number" min="0.016666666666666666" max="240" step="any" bind:value={draft.long} required /></label></div><label class="setting-row">Focus sessions per cycle<input type="number" min="1" max="12" bind:value={draft.interval} required /></label><label class="setting-row">Start next phase automatically<input type="checkbox" bind:checked={draft.autoStart} /></label></fieldset>
           <fieldset><legend>Atmosphere</legend><label class="setting-row">Theme<select bind:value={draft.theme}><option value="dark">Deep evergreen</option><option value="light">Soft daylight</option></select></label><label class="setting-row">Gentle background motion<input type="checkbox" bind:checked={draft.motion} /></label></fieldset>
+          <CameraSettings error={snapshot?.webcamError} bind:draft state={webcam} toggle={() => run({ type: 'webcam', visible: webcam === 'hidden' })}/>
           <fieldset><legend>Stream display · 1920 × 1080</legend><label class="setting-row">Transparent background<input type="checkbox" bind:checked={draft.transparent} /></label><label class="setting-row">Show current song<input type="checkbox" bind:checked={draft.showTitle} /></label><a href="/overlay" target="_blank" rel="noreferrer">Open OBS overlay ↗</a></fieldset>
           <fieldset><legend>Music</legend><label class="setting-row">Crossfade · seconds<input type="number" min="0" max="30" step="any" bind:value={draft.crossfade} required /></label><a href="/api/credits" download="credits.txt">Download queue credits ↗</a></fieldset>
           <button class="primary save" type="submit" disabled={!connected}>Save preferences <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4 10-10" /></svg></button>
