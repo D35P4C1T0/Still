@@ -1,4 +1,7 @@
-import { defaults, validateSettings, type Phase, type Settings, type Snapshot, type Track } from '../shared.js';
+import { defaults, validateSettings, type Phase, type Settings, type Snapshot } from '../shared.js';
+import { publicTrack, type MediaTrack } from './library.js';
+
+export const MAX_QUEUE = 5000;
 
 export class Session {
   settings: Settings;
@@ -6,17 +9,18 @@ export class Session {
   phaseRevision = 0;
   completed = 0;
   alarm = 0;
+  phaseDuration: number;
   remaining: number;
   deadline: number | null = null;
   lastTick: number;
-  queue: Track[] = [];
+  queue: MediaTrack[] = [];
   index = -1;
   playing = false;
   revision = 0;
   player: string | null = null;
   constructor(settings: Settings = defaults, now = Date.now()) {
     this.settings = validateSettings(settings);
-    this.remaining = this.duration();
+    this.remaining = this.phaseDuration = this.duration();
     this.lastTick = now;
   }
   duration() { return this.settings[this.phase] * 60_000; }
@@ -36,16 +40,17 @@ export class Session {
       if (this.phase === 'long') this.completed = 0;
       this.phase = 'focus';
     }
-    this.remaining = this.duration();
+    this.remaining = this.phaseDuration = this.duration();
     this.deadline = this.settings.autoStart && allowAuto ? now + this.remaining : null;
   }
   timer(action: string, now = Date.now(), phaseRevision = this.phaseRevision) {
     this.tick(now);
+    if (phaseRevision !== this.phaseRevision) return;
     if (action === 'toggle') this.deadline = this.deadline === null ? now + this.remaining : null;
     else if (action === 'start') { if (this.deadline === null) this.deadline = now + this.remaining; }
     else if (action === 'pause') this.deadline = null;
-    else if (action === 'reset') { this.deadline = null; this.remaining = this.duration(); }
-    else if (action === 'skip') { if (phaseRevision === this.phaseRevision) this.advance(now); }
+    else if (action === 'reset') { this.deadline = null; this.remaining = this.phaseDuration = this.duration(); }
+    else if (action === 'skip') this.advance(now);
     else throw Error('Unknown timer command.');
   }
   music(action: string) {
@@ -61,13 +66,20 @@ export class Session {
       this.revision++;
     } else throw Error('Unknown music command.');
   }
-  select(tracks: Track[], start: number) {
+  select(tracks: MediaTrack[], start: number) {
     if (!tracks[start]) throw Error('Track not found.');
     this.queue = tracks.slice(); this.index = start; this.playing = true; this.revision++;
   }
+  credits() {
+    return [...new Set(this.queue.map(track => track.credit))].join('\n');
+  }
   snapshot(now = Date.now()): Snapshot {
+    const current = this.queue[this.index];
+    const next = current && this.queue[this.index + 1];
     return { settings: this.settings, timer: { phase: this.phase, phaseRevision: this.phaseRevision, running: this.deadline !== null, deadline: this.deadline,
-      remaining: this.deadline === null ? this.remaining : Math.max(0, this.deadline - now), completed: this.completed, alarm: this.alarm }, music: { queue: this.queue, index: this.index,
+      remaining: this.deadline === null ? this.remaining : Math.max(0, this.deadline - now), completed: this.completed, alarm: this.alarm }, music: {
+      current: current ? publicTrack(current) : null, next: next ? publicTrack(next) : null,
+      queueLength: this.queue.length, index: this.index,
       playing: this.playing, revision: this.revision, player: this.player }, now };
   }
 }

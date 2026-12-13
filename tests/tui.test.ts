@@ -1,3 +1,5 @@
+import { queueSelection } from '../src/server/tui.js';
+import { parseOpenLofi } from '../src/server/library.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -47,7 +49,7 @@ test('real terminal preserves rapid volume/fade keys, search priority, and resto
     assert.equal(snapshot.settings.volume, 52);
     assert.equal(snapshot.settings.crossfade, 3);
     assert.equal(snapshot.timer.running, true);
-    assert.equal(snapshot.music.queue[snapshot.music.index].title, 'B');
+    assert.equal(snapshot.music.current.title, 'B');
     child.stdin.write('\r4');
     await until('4 TIMER');
     await until('[s] Start');
@@ -66,7 +68,7 @@ test('real terminal preserves rapid volume/fade keys, search priority, and resto
     child.stdin.write('n');
     const skipped = await waitState(s => s.timer.phase === 'short' && s.timer.completed === 1);
     assert.equal(skipped.timer.alarm, 0);
-    assert.equal(skipped.music.queue[skipped.music.index].title, 'B');
+    assert.equal(skipped.music.current.title, 'B');
     child.stdin.write('q');
     const [code] = await exit;
     assert.equal(code, 0, output);
@@ -75,5 +77,15 @@ test('real terminal preserves rapid volume/fade keys, search priority, and resto
   } finally {
     if (child.exitCode === null) { process.kill(-child.pid!, 'SIGTERM'); await exit; }
     await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test('a 5,001-track library can start at any highlighted row', () => {
+  const [track] = parseOpenLofi(JSON.stringify({ tracks: [{ title: 'A', category: 'Music', filename: 'a.mp3' }] }));
+  const rows = Array.from({ length: 5001 }, (_, i) => ({ ...track, id: String(i) }));
+  for (const cursor of [0, 2500, 5000]) {
+    const { ids, index } = queueSelection(rows, cursor);
+    assert.equal(ids.length, 5000);
+    assert.equal(ids[index], rows[cursor].id);
   }
 });

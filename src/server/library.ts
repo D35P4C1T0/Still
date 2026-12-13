@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto';
 import { readdir, realpath, stat, readFile, writeFile, mkdir, rename } from 'node:fs/promises';
-import { extname, join, relative, isAbsolute } from 'node:path';
+import path, { extname, join, relative } from 'node:path';
 import type { Track, Provider } from '../shared.js';
 
 export interface MediaTrack extends Track { media: string }
 export const idFor = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 24);
 export const publicTrack = ({ media: _, ...track }: MediaTrack): Track => track;
-export const inside = (root: string, file: string) => {
-  const rel = relative(root, file);
-  return rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel);
+export const inside = (root: string, file: string, paths = path) => {
+  const rel = paths.relative(root, file);
+  return rel !== '..' && !rel.startsWith('..' + paths.sep) && !paths.isAbsolute(rel);
 };
 export async function localLibrary(directory?: string): Promise<MediaTrack[]> {
   if (!directory) return [];
@@ -55,7 +55,7 @@ export function safeMedia(url: string) {
 }
 export function parseOpenLofi(text: string): MediaTrack[] {
   const data = JSON.parse(text);
-  if (!Array.isArray(data.tracks) || data.tracks.length > 5000) throw Error('Invalid Open Lo-Fi catalog.');
+  if (!Array.isArray(data.tracks) || !data.tracks.length || data.tracks.length > 5000) throw Error('Invalid Open Lo-Fi catalog.');
   return data.tracks.map((track: Record<string, unknown>) => {
     if (typeof track.title !== 'string' || typeof track.category !== 'string' || typeof track.filename !== 'string' || !/^[a-z0-9-]+\.mp3$/.test(track.filename)) throw Error('Invalid Open Lo-Fi track.');
     return { id: idFor(`lofi:${track.filename}`), title: track.title, artist: 'Open Lo-Fi / btahir', category: track.category,
@@ -92,6 +92,7 @@ export class Library {
   private pending = new Map<Provider, Promise<{ tracks: Track[]; warning: string }>>();
   constructor(public directory: string, public localDirectory?: string) {}
   set(provider: Provider, tracks: MediaTrack[]) {
+    for (const old of this.catalogs.get(provider) ?? []) this.tracks.delete(old.id);
     this.catalogs.set(provider, tracks);
     for (const track of tracks) this.tracks.set(track.id, track);
   }

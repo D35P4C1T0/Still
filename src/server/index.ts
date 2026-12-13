@@ -5,12 +5,12 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { Session } from "./session.js";
+import { MAX_QUEUE, Session } from "./session.js";
 import { Library, localLibrary, atomicJSON, safeMedia } from "./library.js";
 import { MusicCache } from "./remote-zip.js";
 import { terminal } from "./tui.js";
 import { body, json, serveFile } from "./http.js";
-import { defaults, validateSettings, type Track } from "../shared.js";
+import { defaults, validateSettings } from "../shared.js";
 
 async function main() {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -46,7 +46,7 @@ async function main() {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT")
       throw Error(
-        `Cannot load .still/settings.json: ${(error as Error).message}. Fix or move the file before starting.`,
+        `Cannot load ${settingsFile}: ${(error as Error).message}. Fix or move the file before starting.`,
       );
   }
   const session = new Session(settings);
@@ -106,25 +106,23 @@ async function main() {
         case "select": {
           if (
             !Array.isArray(data.ids) ||
-            data.ids.length > 5000 ||
+            data.ids.length > MAX_QUEUE ||
             !Number.isInteger(data.index)
           )
             throw Error("Invalid queue.");
           const tracks = data.ids.map((id) => {
             const track = library.tracks.get(id);
             if (!track) throw Error("Unknown track.");
-            const { media: _, ...publicTrack } = track;
-            return publicTrack;
+            return track;
           });
           session.select(tracks, data.index as number);
           break;
         }
         case "append": {
           const track = library.tracks.get(String(data.id));
-          if (!track || session.queue.length >= 5000)
+          if (!track || session.queue.length >= MAX_QUEUE)
             throw Error("Cannot append track.");
-          const { media: _, ...publicTrack } = track;
-          session.queue.push(publicTrack);
+          session.queue.push(track);
           break;
         }
         case "claim":
@@ -239,13 +237,12 @@ async function main() {
           "Content-Type": "text/plain; charset=utf-8",
           "Content-Disposition": 'attachment; filename="credits.txt"',
         });
-        res.end(
-          [...new Set(session.queue.map((t: Track) => t.credit))].join("\n"),
-        );
+        res.end(session.credits());
         return;
       }
       if (url.pathname.startsWith("/media/")) {
-        const track = library.tracks.get(url.pathname.slice(7));
+        const id = url.pathname.slice(7);
+        const track = library.tracks.get(id) ?? session.queue.find(item => item.id === id);
         if (!track) {
           json(res, { error: "Track not found." }, 404);
           return;
@@ -255,7 +252,10 @@ async function main() {
           return;
         }
         if (track.provider === "openlofi") {
-          await serveFile(req, res, await cache.get(track.media), cache.folder);
+          const controller = new AbortController();
+          res.once("close", () => controller.abort());
+          const file = await cache.get(track.media, controller.signal);
+          if (!res.destroyed) await serveFile(req, res, file, cache.folder);
           return;
         }
         const upstream = await fetch(safeMedia(track.media), {

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import yauzl from 'yauzl';
 import { PassThrough, Readable } from 'node:stream';
 import { mkdir, readdir, stat, unlink, writeFile, rename } from 'node:fs/promises';
@@ -8,6 +9,7 @@ const MAX_TRACK = 32 * 1024 * 1024;
 const MAX_CACHE = 256 * 1024 * 1024;
 
 class HttpReader extends yauzl.RandomAccessReader {
+  constructor(private signal: AbortSignal) { super(); }
   private cached: { start: number; data: Buffer } | null = null;
   _readStreamForRange(start: number, end: number) {
     if (this.cached && start >= this.cached.start && end <= this.cached.start + this.cached.data.length) {
@@ -17,7 +19,7 @@ class HttpReader extends yauzl.RandomAccessReader {
     const abort = new AbortController();
     output.on('close', () => abort.abort());
     void (async () => {
-      const response = await fetch(ZIP, { headers: { Range: `bytes=${start}-${end - 1}` }, signal: AbortSignal.any([abort.signal, AbortSignal.timeout(30_000)]) });
+      const response = await fetch(ZIP, { headers: { Range: `bytes=${start}-${end - 1}` }, signal: AbortSignal.any([this.signal, abort.signal, AbortSignal.timeout(30_000)]) });
       if (response.status !== 206 || !response.body) throw Error('Open Lo-Fi host no longer supports partial downloads.');
       const range = response.headers.get('content-range');
       if (!range?.startsWith(`bytes ${start}-${end - 1}/`)) throw Error('Unexpected ZIP range response.');
@@ -36,13 +38,13 @@ class HttpReader extends yauzl.RandomAccessReader {
     return output;
   }
 }
-export async function extractRemoteTrack(filename: string): Promise<Buffer> {
+export async function extractRemoteTrack(filename: string, signal = new AbortController().signal): Promise<Buffer> {
   if (!/^[a-z0-9-]+\.mp3$/.test(filename)) throw Error('Invalid track filename.');
-  const head = await fetch(ZIP, { method: 'HEAD', signal: AbortSignal.timeout(20_000) });
+  const head = await fetch(ZIP, { method: 'HEAD', signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) });
   const length = Number(head.headers.get('content-length'));
   if (!head.ok || !Number.isSafeInteger(length) || length < 22 || length > 2_000_000_000) throw Error('Open Lo-Fi archive is unavailable.');
   return new Promise((resolve, reject) => {
-    yauzl.fromRandomAccessReader(new HttpReader(), length, { lazyEntries: true }, (error, zip) => {
+    yauzl.fromRandomAccessReader(new HttpReader(signal), length, { lazyEntries: true }, (error, zip) => {
       if (error || !zip) { reject(error || Error('Cannot read music archive.')); return; }
       const fail = (e: Error) => { zip.close(); reject(e); };
       zip.on('error', fail);
@@ -67,25 +69,86 @@ export async function extractRemoteTrack(filename: string): Promise<Buffer> {
     });
   });
 }
+type Download = {
+  controller: AbortController;
+  clients: number;
+  result: Promise<string>;
+};
+
 export class MusicCache {
-  private pending = new Map<string, Promise<string>>();
+  private pending = new Map<string, Download>();
   private publishing = Promise.resolve();
+  private active = 0;
+  private waiting = new Set<() => void>();
   constructor(public folder: string) {}
-  async get(filename: string) {
+
+  async get(filename: string, signal?: AbortSignal) {
     if (!/^[a-z0-9-]+\.mp3$/.test(filename)) throw Error('Invalid cache filename.');
-    if (this.pending.has(filename)) return this.pending.get(filename)!;
-    const task = this.download(filename);
-    this.pending.set(filename, task);
-    try { return await task; } finally { this.pending.delete(filename); }
+    signal?.throwIfAborted();
+    let job = this.pending.get(filename);
+    if (!job) {
+      const controller = new AbortController();
+      const result = this.download(filename, controller.signal).finally(() => {
+        if (this.pending.get(filename)?.controller === controller) this.pending.delete(filename);
+      });
+      job = { controller, result, clients: 0 };
+      this.pending.set(filename, job);
+    }
+    const shared = job;
+    shared.clients++;
+    const disconnect = () => {
+      if (--shared.clients === 0) {
+        this.pending.delete(filename);
+        shared.controller.abort();
+      }
+    };
+    signal?.addEventListener('abort', disconnect, { once: true });
+    try {
+      const file = await shared.result;
+      signal?.throwIfAborted();
+      return file;
+    } finally {
+      signal?.removeEventListener('abort', disconnect);
+    }
   }
-  private async download(filename: string) {
+
+  private async extract(filename: string, signal: AbortSignal) {
+    if (this.active >= 2) {
+      await new Promise<void>((resolve, reject) => {
+        const cancel = () => {
+          this.waiting.delete(start);
+          reject(signal.reason);
+        };
+        const start = () => {
+          this.waiting.delete(start);
+          signal.removeEventListener('abort', cancel);
+          resolve();
+        };
+        this.waiting.add(start);
+        signal.addEventListener('abort', cancel, { once: true });
+      });
+    } else this.active++;
+    try {
+      signal.throwIfAborted();
+      return await extractRemoteTrack(filename, signal);
+    } finally {
+      const next = this.waiting.values().next().value;
+      if (next) next();
+      else this.active--;
+    }
+  }
+
+  private async download(filename: string, signal: AbortSignal) {
     await mkdir(this.folder, { recursive: true });
     const file = join(this.folder, filename);
     try { await stat(file); return file; } catch { /* Download only on a cache miss. */ }
-    const data = await extractRemoteTrack(filename);
-    await writeFile(`${file}.part`, data, { mode: 0o600 });
+    signal.throwIfAborted();
+    const data = await this.extract(filename, signal);
+    signal.throwIfAborted();
+    const temp = `${file}.${randomUUID()}.part`;
+    await writeFile(temp, data, { mode: 0o600 });
     const publish = this.publishing.then(async () => {
-      await rename(`${file}.part`, file);
+      await rename(temp, file);
       const files = await Promise.all((await readdir(this.folder)).filter(f => f.endsWith('.mp3')).map(async name => ({ name, ...await stat(join(this.folder, name)) })));
       let size = files.reduce((sum, f) => sum + f.size, 0);
       for (const old of files.sort((a, b) => a.mtimeMs - b.mtimeMs)) {

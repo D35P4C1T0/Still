@@ -79,7 +79,7 @@ export class AudioPlayer {
     if (this.alarm !== null && state.timer.alarm > this.alarm) this.ding();
     this.alarm = Math.max(this.alarm ?? state.timer.alarm, state.timer.alarm);
     if (this.advancing && this.revision === state.music.revision) return;
-    const track = state.music.queue[state.music.index];
+    const track = state.music.current;
     this.master.gain.setTargetAtTime(state.settings.volume / 100, this.context.currentTime, 0.03);
     if (this.revision !== state.music.revision || this.active?.track.id !== track?.id) {
       const promoted = this.advancing && this.active?.track.id === track?.id;
@@ -97,7 +97,7 @@ export class AudioPlayer {
       if (this.active?.ready && this.active.audio.paused && !this.active.audio.ended) this.play(this.active);
       if (this.fading && this.next?.ready && this.next.audio.paused) this.play(this.next);
     }
-    const nextTrack = state.music.queue[state.music.index + 1];
+    const nextTrack = state.music.next;
     if (!this.fading && this.next?.track.id !== nextTrack?.id) {
       this.drop(this.next); this.next = nextTrack && track ? this.deck(nextTrack) : null;
       if (this.next) this.next.gain.gain.value = 0;

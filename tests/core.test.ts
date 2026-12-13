@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir, symlink, rm, readFile, truncate, readdir, stat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { Session } from '../src/server/session.js';
 import { defaults, validateSettings, clock } from '../src/shared.js';
 import { fadeSeconds, fadeGains } from '../src/audio.js';
@@ -194,4 +194,114 @@ test('queue navigation stops at the end and can restart', () => {
   s.select(tracks, 0); s.music('next');
   assert.equal(s.playing, false); assert.equal(s.index, -1);
   s.music('toggle'); assert.equal(s.index, 0); assert.equal(s.playing, true);
+});
+
+test('late controls cannot change the next phase, even when it auto-starts', () => {
+  for (const autoStart of [true, false]) {
+    for (const action of ['start', 'pause', 'toggle', 'reset']) {
+      const session = new Session({ ...defaults, autoStart, focus: 1 / 60 }, 0);
+      session.timer('start', 0);
+      session.timer(action, 1001, 0);
+      assert.equal(session.phase, 'short');
+      assert.equal(session.deadline !== null, autoStart);
+      assert.equal(session.alarm, 1);
+    }
+  }
+});
+
+test('progress uses the original phase duration until reset', () => {
+  const session = new Session();
+  session.settings = { ...defaults, focus: 50 };
+  assert.equal(session.phaseDuration, 25 * 60_000);
+  session.timer('reset');
+  assert.equal(session.phaseDuration, 50 * 60_000);
+});
+
+test('Windows directory boundaries reject sibling and different drive paths', () => {
+  assert.equal(inside('C:/Music', 'C:/Music/Album/file.wav', win32), true);
+  assert.equal(inside('C:/Music', 'C:/MusicOld/file.wav', win32), false);
+  assert.equal(inside('C:/Music', 'D:/Music/file.wav', win32), false);
+});
+
+test('empty provider response preserves the last usable catalog on disk', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'still-empty-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'openlofi.json');
+  await atomicJSON(file, { text: lofi });
+  t.mock.method(globalThis, 'fetch', async () => new Response('{"tracks":[]}'));
+  const result = await new Library(dir).load('openlofi');
+  assert.match(result.warning, /last catalog/);
+  assert.equal(result.tracks.length, 1);
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).text, lofi);
+});
+
+test('refresh drops obsolete lookups while queued tracks retain media and credits', () => {
+  const library = new Library('.');
+  const [track] = parseOpenLofi(lofi);
+  const [other] = parseRoyalty(royalty);
+  library.set('openlofi', [track]);
+  library.set('royalty', [other]);
+  const session = new Session();
+  session.select([track, other, track], 0);
+  library.set('openlofi', []);
+  assert.equal(library.tracks.has(track.id), false);
+  assert.equal(library.tracks.get(other.id), other);
+  assert.equal(session.queue[0].media, track.media);
+  assert.equal(session.credits(), [track.credit, other.credit].join('\n'));
+});
+
+test('large queues send only two public tracks and clear both at queue end', () => {
+  const [track] = parseOpenLofi(lofi);
+  const session = new Session();
+  session.select(Array.from({ length: 5000 }, (_, i) => ({ ...track, id: String(i) })), 4998);
+  const { music } = session.snapshot();
+  assert.equal(music.queueLength, 5000);
+  assert.equal(music.current?.id, '4998');
+  assert.equal(music.next?.id, '4999');
+  assert.ok(!JSON.stringify(music).includes(track.media));
+  assert.ok(JSON.stringify(music).length < 1500);
+  session.music('next');
+  session.music('next');
+  assert.equal(session.snapshot().music.current, null);
+  assert.equal(session.snapshot().music.next, null);
+});
+
+test('downloads share work, cap concurrent requests and drop cancelled jobs', { timeout: 5000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'still-limit-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cache = new MusicCache(dir);
+  const requests: AbortSignal[] = [];
+  let ready!: () => void;
+  const started = new Promise<void>(resolve => { ready = resolve; });
+  t.mock.method(globalThis, 'fetch', async (_: string, init: RequestInit) => {
+    const signal = init.signal!;
+    requests.push(signal);
+    if (requests.length === 2) ready();
+    return new Promise<Response>((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+  });
+  const controllers = Array.from({ length: 5 }, () => new AbortController());
+  const request = (name: string, i: number) =>
+    assert.rejects(cache.get(name + '.mp3', controllers[i].signal), { name: 'AbortError' });
+  const calls = ['a', 'a', 'b'].map(request);
+  await started;
+  calls.push(request('c', 3), request('d', 4));
+  // Wait for both cache lookups to finish before cancelling the queued requests.
+  const deadline = Date.now() + 2000;
+  while (cache['waiting'].size < 2 && requests.length === 2 && Date.now() < deadline)
+    await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(cache['waiting'].size, 2);
+  assert.equal(requests.length, 2);
+  controllers[0].abort();
+  assert.ok(requests.every(signal => !signal.aborted));
+  controllers[3].abort();
+  controllers[1].abort();
+  await calls[1];
+  assert.equal(requests.length, 3);
+  controllers[4].abort();
+  controllers[2].abort();
+  await Promise.all(calls);
+  assert.equal(requests.length, 3);
+  assert.ok(requests.every(signal => signal.aborted));
 });

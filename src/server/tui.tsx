@@ -9,9 +9,18 @@ import {
 } from "ink";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Session } from "./session.js";
+import { MAX_QUEUE, type Session } from "./session.js";
 import type { Library } from "./library.js";
 import { clock, phaseNames, type Provider, type Track } from "../shared.js";
+
+export function queueSelection(list: Track[], cursor: number) {
+  const offset = Math.max(0, Math.min(cursor, list.length - MAX_QUEUE));
+  return {
+    type: "select",
+    ids: list.slice(offset, offset + MAX_QUEUE).map(track => track.id),
+    index: cursor - offset,
+  };
+}
 
 export function terminal(
   session: Session,
@@ -35,12 +44,21 @@ export function terminal(
   let instance: Instance | null = null;
   let pending = Promise.resolve();
   const clean = (text: string) => text.replace(/[\x00-\x1f\x7f-\x9f]/g, "");
-  const filtered = () =>
-    rows.filter((t) =>
-      `${t.title} ${t.artist} ${t.category}`
-        .toLowerCase()
-        .includes(filter.toLowerCase()),
-    );
+  let cachedRows: Track[] | undefined;
+  let cachedFilter = "";
+  let matches: Track[] = [];
+  function filtered() {
+    if (!filter) return rows;
+    if (cachedRows !== rows || cachedFilter !== filter) {
+      cachedRows = rows;
+      cachedFilter = filter;
+      const query = filter.toLowerCase();
+      matches = rows.filter(t =>
+        `${t.title} ${t.artist} ${t.category}`.toLowerCase().includes(query),
+      );
+    }
+    return matches;
+  }
   function render() {
     if (!closed) instance?.rerender(<View />);
   }
@@ -81,16 +99,7 @@ export function terminal(
         : session.phase === "long"
           ? "blue"
           : "green";
-    const totalMs =
-      (session.phase === "focus"
-        ? session.settings.focus
-        : session.phase === "short"
-          ? session.settings.short
-          : session.settings.long) * 60_000;
-    const progress =
-      totalMs > 0
-        ? Math.max(0, Math.min(1, 1 - session.remaining / totalMs))
-        : 0;
+    const progress = Math.max(0, Math.min(1, 1 - session.remaining / session.phaseDuration));
     const barWidth = Math.max(12, Math.min(32, columns - 10));
     const filled = Math.round(progress * barWidth);
     const progressBar = "━".repeat(filled) + "░".repeat(barWidth - filled);
@@ -316,10 +325,11 @@ export function terminal(
       } else if (timerPanel && (text === "s" || text === "p")) {
         await command({
           type: "timer",
+          phaseRevision,
           action: text === "s" ? "start" : "pause",
         });
       } else if (timerPanel && key.return) {
-        await command({ type: "timer", action: "toggle" });
+        await command({ type: "timer", action: "toggle", phaseRevision });
       } else if (text === "/" && !timerPanel) searching = true;
       else if (text === "j" || key.downArrow) cursor++;
       else if (text === "k" || key.upArrow) cursor--;
@@ -335,13 +345,11 @@ export function terminal(
       } else if (text === "g") {
         void load(provider, true);
         return;
-      } else if (key.return && !timerPanel && list[cursor])
-        await command({
-          type: "select",
-          ids: list.map((t) => t.id),
-          index: cursor,
-        });
-      else if (text === "a" && !timerPanel && list[cursor])
+      } else if (key.return && !timerPanel && list[cursor]) {
+        await command(queueSelection(list, cursor));
+        if (list.length > MAX_QUEUE)
+          message = `Queue limited to ${MAX_QUEUE} tracks. Search to narrow the list.`;
+      } else if (text === "a" && !timerPanel && list[cursor])
         await command({ type: "append", id: list[cursor].id });
       else if (text === "t" || text === "r" || text === "n")
         await command({
@@ -378,21 +386,15 @@ export function terminal(
           },
         });
       else if (text === "c") {
-        const credits = [...new Set(session.queue.map((t) => t.credit))].join(
-          "\n",
-        );
-        await atomicCredits(credits);
+        await writeFile(join(library.directory, "credits.txt"), session.credits(), {
+          mode: 0o600,
+        });
         message = "Queue credits saved to credits.txt in the data directory.";
       }
     } catch (e) {
       message = (e as Error).message;
     }
     render();
-  }
-  async function atomicCredits(credits: string) {
-    await writeFile(join(library.directory, "credits.txt"), credits + "\n", {
-      mode: 0o600,
-    });
   }
   instance = renderInk(<View />, {
     alternateScreen: true,

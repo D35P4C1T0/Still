@@ -17,7 +17,7 @@ export interface Track {
 export interface Snapshot {
   settings: Settings;
   timer: { phase: Phase; phaseRevision: number; running: boolean; deadline: number | null; remaining: number; completed: number; alarm: number };
-  music: { queue: Track[]; index: number; playing: boolean; revision: number; player: string | null };
+  music: { current: Track | null; next: Track | null; queueLength: number; index: number; playing: boolean; revision: number; player: string | null };
   now: number;
 }
 export const phaseNames: Record<Phase, string> = { focus: 'Focus', short: 'Short break', long: 'Long break' };

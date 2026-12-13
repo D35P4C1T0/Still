@@ -22,7 +22,7 @@
   let events: EventSource;
   let heartbeat: ReturnType<typeof setInterval>;
   const settings = $derived(snapshot?.settings || defaults);
-  const current = $derived(snapshot?.music.queue[snapshot.music.index]);
+  const current = $derived(snapshot?.music.current);
   const musicSources = { local: 'Local folder', openlofi: 'Open Lo-Fi · GitHub release', royalty: 'RoyaltyMusicFree' };
   const remaining = $derived(Math.max(0, localDeadline === null ? snapshot?.timer.remaining ?? defaults.focus * 60_000 : localDeadline - now));
   const count = $derived(snapshot?.timer.completed || 0);
@@ -125,8 +125,8 @@
       <div class="countdown" role="timer" aria-label={`${phaseNames[snapshot?.timer.phase || 'focus']}: ${clock(remaining)} remaining`}>{clock(remaining)}</div>
       {#if !overlay}
         <div class="timer-controls">
-          <button class="secondary round" aria-label="Reset current phase" title="Reset" disabled={!connected} onclick={() => run({ type: 'timer', action: 'reset' })}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6" /></svg></button>
-          <button class="primary round" aria-label={snapshot?.timer.running ? 'Pause session' : 'Begin session'} title={snapshot?.timer.running ? 'Pause' : 'Start'} disabled={!connected} onclick={() => run({ type: 'timer', action: 'toggle' })}><svg viewBox="0 0 24 24" aria-hidden="true">{#if snapshot?.timer.running}<path d="M9 6v12M15 6v12" />{:else}<path d="m9 5 10 7-10 7V5Z" />{/if}</svg></button>
+          <button class="secondary round" aria-label="Reset current phase" title="Reset" disabled={!connected} onclick={() => run({ type: 'timer', action: 'reset', phaseRevision: snapshot?.timer.phaseRevision })}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6" /></svg></button>
+          <button class="primary round" aria-label={snapshot?.timer.running ? 'Pause session' : 'Begin session'} title={snapshot?.timer.running ? 'Pause' : 'Start'} disabled={!connected} onclick={() => run({ type: 'timer', action: snapshot?.timer.running ? 'pause' : 'start', phaseRevision: snapshot?.timer.phaseRevision })}><svg viewBox="0 0 24 24" aria-hidden="true">{#if snapshot?.timer.running}<path d="M9 6v12M15 6v12" />{:else}<path d="m9 5 10 7-10 7V5Z" />{/if}</svg></button>
           <button class="secondary round" aria-label="Skip current phase" title="Skip" disabled={!connected} onclick={() => run({ type: 'timer', action: 'skip', phaseRevision: snapshot?.timer.phaseRevision })}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 10 7-10 7V5ZM19 5v14" /></svg></button>
         </div>
       {/if}
@@ -173,7 +173,7 @@
           <fieldset><legend>Session lengths · minutes</legend><div class="duration-inputs"><label>Focus<input type="number" min="0.016666666666666666" max="240" step="any" bind:value={draft.focus} required /></label><label>Short break<input type="number" min="0.016666666666666666" max="240" step="any" bind:value={draft.short} required /></label><label>Long break<input type="number" min="0.016666666666666666" max="240" step="any" bind:value={draft.long} required /></label></div><label class="setting-row">Focus sessions per cycle<input type="number" min="1" max="12" bind:value={draft.interval} required /></label><label class="setting-row">Start next phase automatically<input type="checkbox" bind:checked={draft.autoStart} /></label></fieldset>
           <fieldset><legend>Atmosphere</legend><label class="setting-row">Theme<select bind:value={draft.theme}><option value="dark">Deep evergreen</option><option value="light">Soft daylight</option></select></label><label class="setting-row">Gentle background motion<input type="checkbox" bind:checked={draft.motion} /></label></fieldset>
           <fieldset><legend>Stream display · 1920 × 1080</legend><label class="setting-row">Transparent background<input type="checkbox" bind:checked={draft.transparent} /></label><label class="setting-row">Show current song<input type="checkbox" bind:checked={draft.showTitle} /></label><a href="/overlay" target="_blank" rel="noreferrer">Open OBS overlay ↗</a></fieldset>
-          <fieldset><legend>Music</legend><label class="setting-row">Crossfade · seconds<input type="number" min="0" max="30" step="0.5" bind:value={draft.crossfade} required /></label><a href="/api/credits" download="credits.txt">Download queue credits ↗</a></fieldset>
+          <fieldset><legend>Music</legend><label class="setting-row">Crossfade · seconds<input type="number" min="0" max="30" step="any" bind:value={draft.crossfade} required /></label><a href="/api/credits" download="credits.txt">Download queue credits ↗</a></fieldset>
           <button class="primary save" type="submit" disabled={!connected}>Save preferences <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4 10-10" /></svg></button>
         </form>
       </aside>

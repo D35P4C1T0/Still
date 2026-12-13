@@ -139,6 +139,11 @@ try {
   assert.ok(await overlay.locator('.phase-row').evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 48));
   await post({ type: 'timer', action: 'reset' });
   await operator.getByRole('button', { name: 'Open settings' }).click();
+  const crossfade = operator.getByLabel('Crossfade · seconds');
+  const initialFade = await crossfade.inputValue();
+  await crossfade.fill('2.25');
+  assert.ok(await crossfade.evaluate((input: HTMLInputElement) => input.checkValidity()));
+  await crossfade.fill(initialFade);
   await operator.screenshot({ path: '/tmp/still-settings-1080.png' });
   await post({ type: 'settings', settings: { volume: 17, crossfade: 3 } });
   await operator.getByRole('combobox', { name: /Theme/ }).selectOption('light');

@@ -37,7 +37,7 @@ The terminal uses [Ink](https://github.com/vadimdemedes/ink) for layout, keyboar
 | `Space` | Play/pause music |
 | `h` / `l` | Previous/next track |
 | `j` / `k`, arrow keys | Move through the library |
-| `Enter` | Play from the highlighted row; the filtered list becomes the queue |
+| `Enter` | Play from the highlighted row; the filtered list becomes the queue (up to 5,000 tracks, keeping the highlighted track and as many following tracks as fit) |
 | `a` | Append highlighted track to the queue |
 | `1` / `2` / `3` | Local library / Open Lo-Fi / RoyaltyMusicFree |
 | `4` | Open the timer control panel |
@@ -66,7 +66,7 @@ The browser anchors its countdown to a local monotonic clock when the server dea
 
 Each natural focus or break completion plays a short synthesized bell through the active OBS overlay, including when music is paused or no track is selected. The placeholder sound is generated from sine tones locally, without third-party recordings or samples. It uses the TUI master volume. Skip, reset, repeated state updates, and refreshing an overlay do not play/replay the bell.
 
-Short breaks gradually shift the entire page to teal, while long breaks use a lighter sky-blue palette. Both transitions take 2.8 seconds and include panels, controls, text, and background shapes. Focus restores the original palette. Both dark and light themes follow the phase colors; transparent OBS backgrounds stay transparent. Reduced-motion preferences disable the color transition.
+Short breaks gradually shift the entire page to teal, while long breaks use a lighter sky-blue palette. Both transitions take 1.1 seconds and include panels, controls, text, and background shapes. Focus restores the original palette. Both dark and light themes follow the phase colors; transparent OBS backgrounds stay transparent. Reduced-motion preferences disable the color transition.
 
 The single-page interface shows only the timer, phase/session indicators, icon controls, and a selected song’s title, artist/category, source, and playback controls. Settings stay behind the gear icon; there are no headings, slogans, placeholder music messages, or separate audio room. The design uses a dark evergreen palette or soft daylight theme, a large stable-width countdown, and slow blurred shapes. Enable a static background in settings or use your system's reduced-motion preference. The rounded Nunito variable font is bundled locally under its SIL Open Font License (`public/fonts/OFL-Nunito.txt`); no external font service or image assets are required. The primary layout target is 1920×1080; smaller sources scale responsively. At 1080p, the OBS overlay uses a 320px countdown, 56px phase/session labels, and 32px song titles so they remain readable when the stream is scaled down on a phone. Long titles are limited to two lines.
 
